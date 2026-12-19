@@ -29,8 +29,10 @@ Matched keys with duplicates: 1   Extra left join rows: 2
   '001': left=2 right=2 pairs=4 (N:M, extra left rows=2)
 ```
 
-Two [orders](examples/orders.csv) have customer ID `001`. Each matches two
-[customer records](examples/customers.csv), giving **4 inner rows**.
+Two [orders](https://github.com/Sukrat-Singh/JoinLens/blob/main/examples/orders.csv)
+have customer ID `001`. Each matches two
+[customer records](https://github.com/Sukrat-Singh/JoinLens/blob/main/examples/customers.csv),
+giving **4 inner rows**.
 The left join keeps two unmatched orders and the right join keeps two
 unmatched customer records, giving **6 rows each**. The full outer join
 keeps both sets of unmatched rows, giving **8 rows**.
@@ -148,3 +150,7 @@ seeded, independently enumerated joins.
 ```sh
 python3 -m unittest discover -s tests -v
 ```
+
+## License
+
+JoinLens is distributed under the [MIT License](https://github.com/Sukrat-Singh/JoinLens/blob/main/LICENSE).

@@ -1,0 +1,2 @@
+include examples/orders.csv examples/customers.csv
+include tests/test_*.py
