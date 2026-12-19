@@ -46,6 +46,12 @@ keeps both sets of unmatched rows, giving **8 rows**.
 The report also flags `002` versus `2`. Check the source system's ID rules
 before treating them as the same customer. JoinLens leaves them unmatched.
 
+## Installation
+
+```bash
+pip install joinlens
+```
+
 ## Install the command locally
 
 For a standalone `joinlens` command, create a virtual environment in the
