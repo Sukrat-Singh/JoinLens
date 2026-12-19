@@ -1,5 +1,6 @@
 """Synthetic CSV inputs, failure messages, and end-to-end frequency analysis."""
 
+import csv
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -74,6 +75,18 @@ class TestCSVInput(unittest.TestCase):
                 self.assertIn(self.path.name, message)
                 self.assertIn(reason, message)
                 self.assertNotIn("SECRET", message)
+
+    def test_field_limit_counts_characters_in_every_column(self) -> None:
+        limit = csv.field_size_limit()
+        field = "é" * limit
+        for key in ("id", "note"):
+            with self.subTest(key=key):
+                data = f"id,note\n001,{field}".encode("utf-8")
+                expected = "001" if key == "id" else field
+                self.assertEqual(self.read_fixture(data, key), KeyCounts({expected: 1}))
+                with self.assertRaisesRegex(CSVInputError, f"{limit} characters"):
+                    self.read_fixture(data + b"x", key)
+                self.assertEqual(csv.field_size_limit(), limit)
 
     def test_unreadable_paths(self) -> None:
         for path in (self.path, self.path.parent):

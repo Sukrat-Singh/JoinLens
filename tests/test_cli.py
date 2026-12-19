@@ -1,6 +1,8 @@
 """Exercise the module entry point with real CSV files and captured streams."""
 
+import csv
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -12,16 +14,17 @@ ROOT = Path(__file__).resolve().parents[1]
 DEMO = ("examples/orders.csv", "examples/customers.csv", "--on", "customer_id")
 
 
-def _run(*args: str | Path) -> subprocess.CompletedProcess[str]:
+def _run(*args: str | Path, encoding: str = "utf-8") -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-B", "-m", "joinlens", *args],
-        cwd=ROOT, capture_output=True, text=True, timeout=10,
+        cwd=ROOT, capture_output=True, encoding=encoding, timeout=10,
+        env={**os.environ, "PYTHONIOENCODING": encoding},
     )
 
 
 class TestCLI(unittest.TestCase):
-    def _success(self, *args: str | Path) -> str:
-        result = _run(*args)
+    def _success(self, *args: str | Path, encoding: str = "utf-8") -> str:
+        result = _run(*args, encoding=encoding)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, "")
         return result.stdout
@@ -115,6 +118,45 @@ class TestCLI(unittest.TestCase):
         for top in ("0", "-1", "1.5", "abc"):
             with self.subTest(top=top):
                 self._error(*DEMO, "--top", top)
+
+    def test_repeated_on_rejected_before_reading_files(self) -> None:
+        for flags in (
+            ("--on", "id", "--on", "id"),
+            ("--on", "id", "--on", "other"),
+            ("--on=id", "--on=other"),
+        ):
+            with self.subTest(flags=flags):
+                message = self._error("missing.csv", "missing.csv", *flags)
+                self.assertIn("--on must be specified exactly once", message)
+
+    def test_restricted_stdout_escapes_unicode_and_controls(self) -> None:
+        with TemporaryDirectory(dir=ROOT) as folder:
+            path = Path(folder) / "data.csv"
+            key = "東京\x1b"
+            path.write_text(f"id\n{key}\n{key}\n", encoding="utf-8")
+            args = (path, path, "--on", "id")
+            utf8 = self._success(*args)
+            ascii_text = self._success(*args, encoding="ascii")
+            raw = self._success(*args, "--format", "json", encoding="ascii")
+        for output in (utf8, ascii_text, raw):
+            self.assertNotIn("\x1b", output)
+        self.assertIn(repr(key), utf8)
+        self.assertIn(ascii(key), ascii_text)
+        self.assertEqual(json.loads(raw)["multiplication"]["examples"][0]["key"], key)
+
+    def test_oversized_non_key_field_has_no_partial_report(self) -> None:
+        with TemporaryDirectory(dir=ROOT) as folder:
+            path = Path(folder) / "large.csv"
+            limit = csv.field_size_limit()
+            data = b"customer_id,note\n001," + b"x" * (limit + 1)
+            path.write_bytes(data)
+            message = self._error(DEMO[0], path, "--on", "customer_id", "--format", "json")
+            self.assertEqual(path.read_bytes(), data)
+            self.assertIn(path.name, message)
+            self.assertIn("line 2", message)
+            self.assertIn(f"{limit} characters", message)
+            self.assertIn("all columns", message)
+            self.assertNotIn("xxxxxxxx", message)
 
     def test_header_only_and_explicit_empty_keys(self) -> None:
         report = self._json_fixture(b"id\n", b'id\n""\n\n""\n')

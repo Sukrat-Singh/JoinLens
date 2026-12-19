@@ -48,6 +48,13 @@ def read_key_counts(path: str | Path, key: str) -> KeyCounts:
                 else:
                     frequencies[value] = frequencies.get(value, 0) + 1
     except csv.Error as error:
+        # The CSV reader has no dedicated exception type for oversized fields.
+        if str(error).startswith("field larger than field limit"):
+            raise CSVInputError(
+                f"{name}, line {reader.line_num}: CSV field exceeds the limit of "
+                f"{csv.field_size_limit()} characters. Check all columns, including "
+                "those outside the join key."
+            ) from error
         raise CSVInputError(
             f"{name}, line {reader.line_num}: invalid CSV ({error})"
         ) from error

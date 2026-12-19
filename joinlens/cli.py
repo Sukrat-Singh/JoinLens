@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sys
 from collections.abc import Sequence
 from dataclasses import asdict
 from typing import Any, NoReturn
@@ -40,7 +41,10 @@ def _parser() -> argparse.ArgumentParser:
         parser.color = False
     parser.add_argument("left", metavar="LEFT", help="left UTF-8 CSV file")
     parser.add_argument("right", metavar="RIGHT", help="right UTF-8 CSV file")
-    parser.add_argument("--on", required=True, metavar="KEY", help="exact header in both files")
+    parser.add_argument(
+        "--on", action="append", required=True, metavar="KEY",
+        help="exact header in both files (specify once)",
+    )
     parser.add_argument(
         "--top", type=_positive_integer, default=10, metavar="N",
         help="positive example limit per category (default 10)",
@@ -165,12 +169,22 @@ def _text(report: dict[str, Any]) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
+    if len(args.on) != 1:
+        parser.error("--on must be specified exactly once")
+    key = args.on[0]
     try:
-        left = read_key_counts(args.left, args.on)
-        right = read_key_counts(args.right, args.on)
+        left = read_key_counts(args.left, key)
+        right = read_key_counts(args.right, key)
     except CSVInputError as error:
         parser.error(str(error))
 
-    report = _report(analyze_join(left, right), args.on, args.top)
-    print(json.dumps(report, ensure_ascii=True) if args.format == "json" else _text(report))
+    report = _report(analyze_join(left, right), key, args.top)
+    if args.format == "json":
+        print(json.dumps(report, ensure_ascii=True))
+    else:
+        text = _text(report)
+        encoding = sys.stdout.encoding
+        if encoding and encoding != "utf-8":
+            text = text.encode(encoding, errors="backslashreplace").decode(encoding)
+        print(text)
     return 0

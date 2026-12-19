@@ -4,10 +4,13 @@ Why would a left join turn four orders into six rows and still miss two
 customers? JoinLens predicts the size of a CSV join and shows which keys
 explain the result. It reads two local files without building the joined table.
 
-## Try it from a checkout
+## Try JoinLens 0.1.0 from source
 
-Run this from the project root with **Python 3.11 or newer**. The command uses
-only the standard library and needs no installation.
+Download and extract the source archive or clone the
+[JoinLens repository](https://github.com/Sukrat-Singh/JoinLens). Open a
+terminal in the directory containing `pyproject.toml` and `examples/`.
+You need **Python 3.11 or newer**. The demo uses only the standard library
+and needs no installation.
 
 ```sh
 python3 -m joinlens examples/orders.csv examples/customers.csv --on customer_id
@@ -42,8 +45,9 @@ before treating them as the same customer. JoinLens leaves them unmatched.
 
 ## Install the command locally
 
-For a standalone `joinlens` command, run these steps from the checkout in a
-POSIX shell. Installation may download build tools such as setuptools.
+For a standalone `joinlens` command, create a virtual environment in the
+source directory. These commands use a POSIX shell. Installation may download
+build tools such as setuptools.
 
 ```sh
 python3 -m venv .venv
@@ -53,14 +57,36 @@ joinlens --version
 joinlens --help
 ```
 
+Keep the environment active to use `joinlens`. In a new shell, run
+`. .venv/bin/activate` again from the source directory.
+
+## Investigate a join
+
+To see one example per category, run this after installation.
+
+```sh
+joinlens examples/orders.csv examples/customers.csv --on customer_id --top 1
+```
+
+The report still counts two unmatched orders, but shows only `002` on the
+left. The right side has its own limit. All mismatch types share one limit.
+`--top` accepts a positive integer and defaults to 10. It changes only the
+examples displayed, never the totals.
+
+For your own data, replace the first path with the file whose rows you want
+to keep in a left join, the second with your lookup file, and `customer_id`
+with the exact column name they share. If a key contains leading zeros, check
+whether your source system treats those zeros as significant.
+
 ## Input and matching rules
 
 - Supply two comma-delimited UTF-8 files (optional BOM, LF or CRLF). Use
   double quotes around fields containing commas or newlines and double any
   embedded quotes.
-- Select one exact header shared by both files with `--on`. Header names must
-  be nonempty and unique. Header-only files are valid. Empty files, invalid
-  UTF-8 and records with the wrong field count fail.
+- Supply `--on` exactly once. Repeating it fails even if both values are
+  identical. Header names must be nonempty and unique. Header-only files
+  are valid. Empty files, invalid UTF-8 and records with the wrong field
+  count fail.
 - Blank lines outside quoted fields are skipped. An empty field counts as a
   missing key and never matches, even against another missing key.
 - Whitespace, leading zeros, case and Unicode sequences are preserved.
@@ -68,6 +94,12 @@ joinlens --help
   counts if they infer types, normalize keys or match missing values.
 - Python's strict CSV reader catches unfinished quoted fields but also accepts
   bare CR line endings and literal quotes inside unquoted fields.
+- JoinLens keeps Python's CSV field limit, **131,072 decoded characters per
+  field** by default on the tested interpreters. It applies to every column,
+  including headers and fields outside the join key. If an unrelated field
+  exceeds the limit, export a separate CSV containing just the key column,
+  preserving row counts, blank keys and duplicates. In a single-column CSV,
+  write an empty key as `""` so the row survives blank-line skipping.
 
 JoinLens reads records incrementally. Memory grows with the number and length
 of distinct keys, including temporary groups for diagnostics. Ranking can take
@@ -79,7 +111,9 @@ include key values and errors can include file paths. Review both before sharing
 
 ## Output and exit codes
 
-Text is the default. Use `--format json` for scripts.
+Text is the default. JoinLens escapes control characters and uses backslash
+escapes for characters the output encoding cannot represent. Use
+`--format json` for scripts. Parsing the JSON restores the original key strings.
 
 ```sh
 python3 -m joinlens examples/orders.csv examples/customers.csv --on customer_id --format json
@@ -137,15 +171,15 @@ Totals count pair-transform findings, so one pair may contribute more than once.
 Examples sort by left key, right key, then the transform order above.
 Suggestions never change exact counts or establish that identifiers are equivalent.
 
-`--top N` (positive integer, default 10) caps each example array independently,
-with one shared cap across candidate transforms. Totals always cover all keys.
-
 ## Contributing and testing
 
-The matching rules and synthetic demo come from the JoinLens product specification.
-Include a small synthetic regression case with changes. Run the
-suite from the project root to check your changes against the fixtures and
-seeded, independently enumerated joins.
+The regression suite passed on Python **3.11.16, 3.12.14, 3.14.0 and 3.14.4**.
+Python **3.13** remains unverified.
+
+The synthetic examples and matching rules come from the JoinLens product
+specification. Include a small synthetic regression case with changes. Run
+the suite from the project root to check the fixtures and compare predictions
+against independently enumerated joins.
 
 ```sh
 python3 -m unittest discover -s tests -v
