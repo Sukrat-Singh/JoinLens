@@ -1,5 +1,8 @@
 # JoinLens
 
+[![PyPI](https://img.shields.io/pypi/v/joinlens)](https://pypi.org/project/joinlens/)
+[![License](https://img.shields.io/github/license/Sukrat-Singh/JoinLens)](LICENSE)
+
 Why would a left join turn four orders into six rows and still miss two
 customers? JoinLens predicts the size of a CSV join and shows which keys
 explain the result. It reads two local files without building the joined table.
