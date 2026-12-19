@@ -35,6 +35,15 @@ class TestCLI(unittest.TestCase):
         self.assertNotIn("\x1b", result.stderr)
         return result.stderr
 
+    def _json_fixture(self, left: bytes, right: bytes) -> dict:
+        with TemporaryDirectory(dir=ROOT) as folder:
+            a, b = Path(folder) / "left.csv", Path(folder) / "right.csv"
+            a.write_bytes(left)
+            b.write_bytes(right)
+            raw = self._success(a, b, "--on", "id", "--format", "json")
+            self.assertEqual((a.read_bytes(), b.read_bytes()), (left, right))
+            return json.loads(raw)
+
     def test_help_and_version_need_no_inputs(self) -> None:
         help_text = self._success("--help").lower()
         for token in ("--on", "--format", "--top"):
@@ -107,12 +116,43 @@ class TestCLI(unittest.TestCase):
             with self.subTest(top=top):
                 self._error(*DEMO, "--top", top)
 
+    def test_header_only_and_explicit_empty_keys(self) -> None:
+        report = self._json_fixture(b"id\n", b'id\n""\n\n""\n')
+        self.assertEqual(report["input_rows"], {"left": 0, "right": 2})
+        self.assertEqual(
+            report["join_rows"], {"inner": 0, "left": 0, "right": 2, "full_outer": 2}
+        )
+        for side, blanks in (("left", 0), ("right", 2)):
+            self.assertEqual(report["unmatched"][side], {
+                "distinct_nonempty_keys": 0,
+                "nonempty_rows": 0,
+                "blank_rows": blanks,
+                "total_rows": blanks,
+                "examples": [],
+            })
+
+    def test_ambiguous_leading_zeros_leave_exact_counts_unchanged(self) -> None:
+        report = self._json_fixture(b"id\n001\n01\nA\nA\n", b"id\n1\nA\n")
+        self.assertEqual(
+            report["join_rows"], {"inner": 2, "left": 4, "right": 3, "full_outer": 5}
+        )
+        self.assertEqual(report["candidates"], {
+            "totals": {"trim": 0, "casefold": 0, "leading_zeros": 0},
+            "ambiguous_groups": {"trim": 0, "casefold": 0, "leading_zeros": 1},
+            "examples": [],
+        })
+
     def test_bad_second_input_never_emits_partial_report(self) -> None:
         with TemporaryDirectory(dir=ROOT) as folder:
             path = Path(folder) / "bad.csv"
             args = (DEMO[0], path, "--on", "customer_id", "--format", "json")
             self._error(*args)
-            for data in (b"wrong\n", b"customer_id\nSECRET,extra\n", b"customer_id\n\xff"):
+            for data in (
+                b"wrong\n",
+                b"customer_id\nSECRET,extra\n",
+                b'customer_id\n"SECRET\n',
+                b"customer_id\n\xff",
+            ):
                 with self.subTest(data=data):
                     path.write_bytes(data)
                     message = self._error(*args)
