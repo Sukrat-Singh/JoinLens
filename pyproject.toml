@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "joinlens"
+dynamic = ["version"]
+description = "Predict CSV join sizes and explain duplicate and unmatched keys."
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+joinlens = "joinlens.cli:main"
+
+[tool.setuptools]
+packages = ["joinlens"]
+
+[tool.setuptools.dynamic]
+version = {attr = "joinlens.__version__"}

@@ -1,0 +1,121 @@
+"""Exercise the module entry point with real CSV files and captured streams."""
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DEMO = ("examples/orders.csv", "examples/customers.csv", "--on", "customer_id")
+
+
+def _run(*args: str | Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-B", "-m", "joinlens", *args],
+        cwd=ROOT, capture_output=True, text=True, timeout=10,
+    )
+
+
+class TestCLI(unittest.TestCase):
+    def _success(self, *args: str | Path) -> str:
+        result = _run(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        return result.stdout
+
+    def _error(self, *args: str | Path) -> str:
+        result = _run(*args)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertTrue(result.stderr.strip())
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertNotIn("\x1b", result.stderr)
+        return result.stderr
+
+    def test_help_and_version_need_no_inputs(self) -> None:
+        help_text = self._success("--help").lower()
+        for token in ("--on", "--format", "--top"):
+            self.assertIn(token, help_text)
+        self.assertRegex(help_text, r"case-\s*sensitive")
+        self.assertRegex(help_text, r"blank|empty")
+        self.assertIn("0.1.0", self._success("--version"))
+
+    def test_demo_text_and_documented_json(self) -> None:
+        paths = [ROOT / name for name in DEMO[:2]]
+        original = [path.read_bytes() for path in paths]
+        text = self._success(*DEMO)
+        self.assertEqual(text, self._success(*DEMO, "--format", "text"))
+        for token in ("customer_id", "001", "002", "N:M", "unmatched",
+                      "duplicate", "blank", "leading zero", "ambiguous"):
+            self.assertIn(token.lower(), text.lower())
+        for name, count in (("Inner", 4), ("Left", 6), ("Right", 6), ("Full outer", 8)):
+            self.assertRegex(text, rf"(?i)\b{name}:?\s+{count}\b")
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        expected = readme.split("```json", 1)[1].split("```", 1)[0]
+        report = json.loads(self._success(*DEMO, "--format", "json"))
+        self.assertEqual(report, json.loads(expected))
+        self.assertEqual([path.read_bytes() for path in paths], original)
+
+    def test_top_limits_examples_and_preserves_totals(self) -> None:
+        with TemporaryDirectory(dir=ROOT) as folder:
+            left, right = Path(folder) / "l.csv", Path(folder) / "r.csv"
+            left.write_bytes(b'id\nZ\nA\nA\nBob\nBob\n002\n""\n')
+            right.write_bytes(b"id\nA\nZ\nZ\nbob\n2\n2\n")
+            args = (left, right, "--on", "id", "--format", "json")
+            full = json.loads(self._success(*args))
+            limited = self._success(*args, "--top", "1")
+            self.assertEqual(limited, self._success(*args, "--top", "1"))
+
+        self.assertEqual(full["unmatched"]["left"]["blank_rows"], 1)
+        self.assertEqual(full["unmatched"]["left"]["total_rows"], 4)
+        self.assertEqual(full["candidates"]["totals"],
+                         {"trim": 0, "casefold": 1, "leading_zeros": 1})
+        for group in (full["multiplication"], full["candidates"],
+                      full["unmatched"]["left"], full["unmatched"]["right"]):
+            self.assertEqual(len(group["examples"]), 2)
+            group["examples"] = group["examples"][:1]
+        self.assertEqual(json.loads(limited), full)
+        self.assertEqual(full["multiplication"]["examples"][0]["key"], "A")
+        self.assertEqual(full["candidates"]["examples"][0]["left"], "002")
+        self.assertEqual(full["unmatched"]["left"]["examples"][0]["key"], "Bob")
+        self.assertEqual(full["unmatched"]["right"]["examples"][0]["key"], "2")
+
+    def test_controls_escaped_and_unrelated_fields_omitted(self) -> None:
+        with TemporaryDirectory(dir=ROOT) as folder:
+            path = Path(folder) / "data.csv"
+            path.write_bytes(b"id\x1b,note\nA\x1b,SECRET\nA\x1b,SECRET\n")
+            args = (path, path, "--on", "id\x1b")
+            text = self._success(*args)
+            raw = self._success(*args, "--format", "json")
+        for output in (text, raw):
+            self.assertNotIn("\x1b", output)
+            self.assertNotIn("SECRET", output)
+        self.assertIn(r"A\x1b", text)
+        report = json.loads(raw)
+        self.assertEqual(report["key"], "id\x1b")
+        self.assertEqual(report["multiplication"]["examples"][0]["key"], "A\x1b")
+
+    def test_invalid_arguments(self) -> None:
+        self._error(*DEMO[:2])
+        self._error(*DEMO, "extra.csv")
+        self._error(*DEMO, "--format", "xml")
+        self._error(*DEMO, "--unknown\x1b[31m")
+        for top in ("0", "-1", "1.5", "abc"):
+            with self.subTest(top=top):
+                self._error(*DEMO, "--top", top)
+
+    def test_bad_second_input_never_emits_partial_report(self) -> None:
+        with TemporaryDirectory(dir=ROOT) as folder:
+            path = Path(folder) / "bad.csv"
+            args = (DEMO[0], path, "--on", "customer_id", "--format", "json")
+            self._error(*args)
+            for data in (b"wrong\n", b"customer_id\nSECRET,extra\n", b"customer_id\n\xff"):
+                with self.subTest(data=data):
+                    path.write_bytes(data)
+                    message = self._error(*args)
+                    self.assertIn(path.name, message)
+                    self.assertNotIn("SECRET", message)
+                    self.assertEqual(path.read_bytes(), data)

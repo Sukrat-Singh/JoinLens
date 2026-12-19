@@ -13,10 +13,13 @@ JoinLens is a local command-line tool for explaining CSV equijoins.
 
 ## Verification
 
-Include a focused regression test for each bug fix. Check cardinality changes against independently enumerated small joins. Run the suite from the project root.
+Include a focused regression test for each bug fix. Check cardinality changes against independently enumerated small joins. Run the suite and demo from the project root.
 
 ```sh
 python3 -m unittest discover -s tests -v
+python3 -m joinlens examples/orders.csv examples/customers.csv --on customer_id
 ```
+
+The demo predicts 4 inner, 6 left, 6 right and 8 full outer rows.
 
 Keep contributions focused. Document changes to user-facing behavior and update the changelog when appropriate.
