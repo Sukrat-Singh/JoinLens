@@ -4,7 +4,7 @@ import unittest
 from collections import Counter
 from random import Random
 
-from joinlens.core import JoinRows, predict_join_rows
+from joinlens.core import JoinRows, KeyCounts, MatchedKey, analyze_join, predict_join_rows
 
 
 PRD_CASES = [
@@ -117,3 +117,79 @@ class TestJoinRows(unittest.TestCase):
             swapped = JoinRows(rows.inner, rows.right, rows.left, rows.full_outer)
             self.assertEqual(_predict(right, left), swapped, context)
             self.assertEqual(_predict(left[::-1], right[::-1]), rows, context)
+
+
+class TestJoinAnalysis(unittest.TestCase):
+    def test_all_relationships_ranked_by_pairs_then_literal_key(self) -> None:
+        left = KeyCounts({"B": 3, "A": 1, "D": 1, "C": 2})
+        right = KeyCounts({"A": 3, "B": 1, "C": 2, "D": 1})
+        analysis = analyze_join(left, right)
+        self.assertEqual(analysis.join_rows, JoinRows(11, 11, 11, 11))
+        self.assertEqual(
+            analysis.matches,
+            (
+                MatchedKey("C", 2, 2),
+                MatchedKey("A", 1, 3),
+                MatchedKey("B", 3, 1),
+                MatchedKey("D", 1, 1),
+            ),
+        )
+        self.assertEqual(
+            [(m.relationship, m.pairs, m.extra_left_rows) for m in analysis.matches],
+            [("N:M", 4, 2), ("1:N", 3, 2), ("N:1", 3, 0), ("1:1", 1, 0)],
+        )
+        self.assertEqual(analysis.multiplications, analysis.matches[:3])
+        self.assertEqual(analysis.left_expansion, 4)
+        for side in (analysis.left, analysis.right):
+            self.assertEqual(side.duplicate_keys, 2)
+            self.assertFalse(side.unique)
+            self.assertEqual(side.unmatched_rows, 0)
+
+    def test_unmatched_duplicates_affect_uniqueness_and_coverage(self) -> None:
+        left = KeyCounts({"b": 2, "a": 2, "c": 3, "x": 1}, blank_rows=2)
+        right = KeyCounts({"x": 1, "d": 1}, blank_rows=3)
+        analysis = analyze_join(left, right)
+        self.assertEqual(analysis.left.unmatched, (("c", 3), ("a", 2), ("b", 2)))
+        self.assertEqual(analysis.left.duplicate_keys, 3)
+        self.assertFalse(analysis.left.unique)
+        self.assertEqual(analysis.left.unmatched_nonempty_rows, 7)
+        self.assertEqual(analysis.left.unmatched_rows, 9)
+        self.assertEqual(analysis.right.unmatched, (("d", 1),))
+        self.assertTrue(analysis.right.unique)
+        self.assertEqual(analysis.right.unmatched_nonempty_rows, 1)
+        self.assertEqual(analysis.right.unmatched_rows, 4)
+        self.assertEqual(analysis.multiplications, ())
+        self.assertEqual(analysis.left_expansion, 0)
+        self.assertEqual(analysis.join_rows, JoinRows(1, 10, 5, 14))
+        self.assertEqual(analyze_join(right, left).right, analysis.left)
+
+    def test_no_matches_including_blank_only_and_empty(self) -> None:
+        for left in (KeyCounts({}), KeyCounts({}, 3), KeyCounts({"A": 2}, 1)):
+            right = KeyCounts({"a": 2}, 2)
+            analysis = analyze_join(left, right)
+            self.assertEqual(analysis.matches, ())
+            self.assertEqual(analysis.left_expansion, 0)
+            self.assertEqual(analysis.left.unmatched_rows, left.total_rows)
+            self.assertEqual(analysis.right.unmatched_rows, right.total_rows)
+            self.assertEqual(analysis.right.duplicate_keys, 1)
+
+    def test_coverage_counts_source_occurrences_once(self) -> None:
+        left = {"A": 2, "B": 3}
+        right = {"A": 4, "C": 1}
+        original = left.copy(), right.copy()
+        analysis = analyze_join(KeyCounts(left, 2), KeyCounts(right, 1))
+        self.assertEqual((left, right), original)
+        self.assertEqual(analysis.join_rows, JoinRows(8, 13, 10, 15))
+        self.assertEqual(analysis.left_expansion, 6)
+        self.assertEqual(analysis.left.total_rows, 7)
+        self.assertEqual(analysis.right.total_rows, 6)
+        self.assertEqual(analysis.left.unmatched_rows, 5)
+        self.assertEqual(analysis.right.unmatched_rows, 2)
+        self.assertEqual(
+            sum(m.left for m in analysis.matches) + analysis.left.unmatched_rows,
+            analysis.left.total_rows,
+        )
+        self.assertEqual(
+            sum(m.right for m in analysis.matches) + analysis.right.unmatched_rows,
+            analysis.right.total_rows,
+        )
